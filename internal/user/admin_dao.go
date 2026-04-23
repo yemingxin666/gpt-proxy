@@ -257,12 +257,12 @@ type CreditLogWithUser struct {
 
 // CreditLogFilter 全局流水过滤条件。
 type CreditLogFilter struct {
-	UserID   uint64 // 0=全部
-	Keyword  string // 匹配 email/nickname(需 JOIN users)
-	Type     string // "" / consume / recharge / refund / redeem / admin_adjust / freeze / unfreeze
-	Sign     string // "" / in(>0) / out(<0)
-	StartAt  string // "YYYY-MM-DD HH:MM:SS" 或空
-	EndAt    string // 同上
+	UserID  uint64 // 0=全部
+	Keyword string // 匹配 email/nickname(需 JOIN users)
+	Type    string // "" / consume / recharge / refund / redeem / admin_adjust / freeze / unfreeze
+	Sign    string // "" / in(>0) / out(<0)
+	StartAt string // "YYYY-MM-DD HH:MM:SS" 或空
+	EndAt   string // 同上
 }
 
 // ListCreditLogsGlobal 供"积分管理"页面使用:可按用户/关键字/类型/方向/时间过滤。

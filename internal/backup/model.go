@@ -39,7 +39,7 @@ const (
 // File 对应 backup_files 表。
 type File struct {
 	ID          uint64       `db:"id" json:"id"`
-	BackupID    string       `db:"backup_id" json:"backup_id"`   // bk_YYYYMMDD_HHMMSS_xxxx
+	BackupID    string       `db:"backup_id" json:"backup_id"` // bk_YYYYMMDD_HHMMSS_xxxx
 	FileName    string       `db:"file_name" json:"file_name"`
 	SizeBytes   int64        `db:"size_bytes" json:"size_bytes"`
 	SHA256      string       `db:"sha256" json:"sha256"`

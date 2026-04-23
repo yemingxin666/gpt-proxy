@@ -166,6 +166,14 @@ func (q *QuotaProber) ProbeByID(ctx context.Context, id uint64) (*QuotaResult, e
 // 访问 https://chatgpt.com/backend-api/rate_limits(需要 AT),挑选 image 相关条目汇总。
 func (q *QuotaProber) ProbeOne(ctx context.Context, a *Account) (*QuotaResult, error) {
 	res := &QuotaResult{AccountID: a.ID, Email: a.Email}
+	if a.AccountType == AccountTypeRelay {
+		return &QuotaResult{
+			AccountID: a.ID,
+			Email:     a.Email,
+			OK:        false,
+			Error:     "relay account: chatgpt quota probe skipped",
+		}, nil
+	}
 	at, err := q.svc.cipher.DecryptString(a.AuthTokenEnc)
 	if err != nil || at == "" {
 		res.Error = "AT 解密失败"

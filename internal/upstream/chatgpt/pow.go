@@ -98,23 +98,23 @@ func NewPOWConfig(userAgent string) *POWConfig {
 	c := &POWConfig{userAgent: userAgent}
 	c.arr = [18]interface{}{
 		powCores[rng.Intn(len(powCores))] + powScreens[rng.Intn(len(powScreens))], // 0
-		timeStr,                 // 1
-		nil,                     // 2
-		rng.Float64(),           // 3 - 迭代会覆盖
-		userAgent,               // 4
-		nil,                     // 5
+		timeStr,       // 1
+		nil,           // 2
+		rng.Float64(), // 3 - 迭代会覆盖
+		userAgent,     // 4
+		nil,           // 5
 		"dpl=1440a687921de39ff5ee56b92807faaadce73f13", // 6
-		"en-US",             // 7
-		"en-US,zh-CN",       // 8
-		0,                   // 9 - 迭代会覆盖
+		"en-US",                               // 7
+		"en-US,zh-CN",                         // 8
+		0,                                     // 9 - 迭代会覆盖
 		powNavKeys[rng.Intn(len(powNavKeys))], // 10
-		"location",          // 11
+		"location",                            // 11
 		powWinKeys[rng.Intn(len(powWinKeys))], // 12
-		perf,                // 13
-		randomUUID(rng),     // 14
-		"",                  // 15
-		8,                   // 16
-		now.Unix(),          // 17
+		perf,                                  // 13
+		randomUUID(rng),                       // 14
+		"",                                    // 15
+		8,                                     // 16
+		now.Unix(),                            // 17
 	}
 	return c
 }

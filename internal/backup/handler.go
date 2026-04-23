@@ -67,10 +67,10 @@ func (h *Handler) List(c *gin.Context) {
 	}
 	total, _ := h.dao.Count(c.Request.Context())
 	resp.OK(c, gin.H{
-		"items":          items,
-		"total":          total,
-		"allow_restore":  h.svc.AllowRestore(),
-		"max_upload_mb":  h.svc.cfg.MaxUploadMB,
+		"items":         items,
+		"total":         total,
+		"allow_restore": h.svc.AllowRestore(),
+		"max_upload_mb": h.svc.cfg.MaxUploadMB,
 	})
 }
 

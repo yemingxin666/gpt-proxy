@@ -22,13 +22,13 @@ type ChatMessage struct {
 
 // ConversationOpts 是 StreamConversation 的参数。
 type ConversationOpts struct {
-	Model         string        // 上游模型 slug(如 auto / gpt-4o / o4-mini)
-	Messages      []ChatMessage // OpenAI 风格消息
-	ParentMsgID   string        // 可选,为空自动生成
-	ConvID        string        // 可选,为空则新会话
-	ProofToken    string        // 可选,POW 解出后填入
-	ChatToken     string        // 必传(来自 ChatRequirements)
-	ReadTimeout   time.Duration // SSE 读超时(单次事件间隔),默认 60s
+	Model       string        // 上游模型 slug(如 auto / gpt-4o / o4-mini)
+	Messages    []ChatMessage // OpenAI 风格消息
+	ParentMsgID string        // 可选,为空自动生成
+	ConvID      string        // 可选,为空则新会话
+	ProofToken  string        // 可选,POW 解出后填入
+	ChatToken   string        // 必传(来自 ChatRequirements)
+	ReadTimeout time.Duration // SSE 读超时(单次事件间隔),默认 60s
 }
 
 // conversationPayload 对齐 chatgpt.com 请求体(文本模式)。
@@ -52,11 +52,11 @@ type conversationPayload struct {
 }
 
 type upstreamMsg struct {
-	ID       string            `json:"id"`
-	Author   upstreamAuthor    `json:"author"`
-	Content  upstreamContent   `json:"content"`
-	Metadata map[string]any    `json:"metadata,omitempty"`
-	CreateTime float64 `json:"create_time,omitempty"`
+	ID         string          `json:"id"`
+	Author     upstreamAuthor  `json:"author"`
+	Content    upstreamContent `json:"content"`
+	Metadata   map[string]any  `json:"metadata,omitempty"`
+	CreateTime float64         `json:"create_time,omitempty"`
 }
 
 type upstreamAuthor struct {
@@ -96,9 +96,9 @@ func (c *Client) StreamConversation(ctx context.Context, opt ConversationOpts) (
 	}
 	for _, m := range opt.Messages {
 		payload.Messages = append(payload.Messages, upstreamMsg{
-			ID:      uuid.NewString(),
-			Author:  upstreamAuthor{Role: m.Role},
-			Content: upstreamContent{ContentType: "text", Parts: []string{m.Content}},
+			ID:         uuid.NewString(),
+			Author:     upstreamAuthor{Role: m.Role},
+			Content:    upstreamContent{ContentType: "text", Parts: []string{m.Content}},
 			CreateTime: float64(time.Now().Unix()),
 		})
 	}

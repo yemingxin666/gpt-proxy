@@ -142,7 +142,10 @@ func main() {
 	}
 
 	imageDAO := image.NewDAO(sqldb)
-	imageRunner := image.NewRunner(sched, imageDAO)
+	imageRunner := image.NewRunner(sched, imageDAO, image.RunnerConfig{
+		BaseURL:        cfg.Upstream.BaseURL,
+		RequestTimeout: time.Duration(cfg.Upstream.RequestTimeoutSec) * time.Second,
+	})
 	imagesH := &gateway.ImagesHandler{
 		Handler: gwH,
 		Runner:  imageRunner,

@@ -32,7 +32,7 @@ type refreshReq struct {
 }
 
 type loginResp struct {
-	User  *user.User       `json:"user"`
+	User  *user.User        `json:"user"`
 	Token *pkgjwt.TokenPair `json:"token"`
 }
 

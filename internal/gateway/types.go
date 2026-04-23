@@ -16,12 +16,12 @@ type ChatCompletionsRequest struct {
 
 // ChatCompletionResponse 非流式响应。
 type ChatCompletionResponse struct {
-	ID      string                  `json:"id"`
-	Object  string                  `json:"object"`
-	Created int64                   `json:"created"`
-	Model   string                  `json:"model"`
-	Choices []ChatCompletionChoice  `json:"choices"`
-	Usage   ChatCompletionUsage     `json:"usage"`
+	ID      string                 `json:"id"`
+	Object  string                 `json:"object"`
+	Created int64                  `json:"created"`
+	Model   string                 `json:"model"`
+	Choices []ChatCompletionChoice `json:"choices"`
+	Usage   ChatCompletionUsage    `json:"usage"`
 }
 
 type ChatCompletionChoice struct {
@@ -38,17 +38,17 @@ type ChatCompletionUsage struct {
 
 // ChatCompletionChunk 流式 chunk。
 type ChatCompletionChunk struct {
-	ID      string                 `json:"id"`
-	Object  string                 `json:"object"`
-	Created int64                  `json:"created"`
-	Model   string                 `json:"model"`
+	ID      string                      `json:"id"`
+	Object  string                      `json:"object"`
+	Created int64                       `json:"created"`
+	Model   string                      `json:"model"`
 	Choices []ChatCompletionChunkChoice `json:"choices"`
 }
 
 type ChatCompletionChunkChoice struct {
-	Index        int         `json:"index"`
-	Delta        DeltaMsg    `json:"delta"`
-	FinishReason *string     `json:"finish_reason"`
+	Index        int      `json:"index"`
+	Delta        DeltaMsg `json:"delta"`
+	FinishReason *string  `json:"finish_reason"`
 }
 
 type DeltaMsg struct {

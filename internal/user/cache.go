@@ -13,8 +13,8 @@ type GroupCache struct {
 	dao *DAO
 	ttl time.Duration
 
-	mu    sync.RWMutex
-	users map[uint64]userEntry
+	mu     sync.RWMutex
+	users  map[uint64]userEntry
 	groups map[uint64]groupEntry
 }
 

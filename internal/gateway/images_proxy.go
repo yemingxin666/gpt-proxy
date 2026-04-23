@@ -28,8 +28,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -47,6 +51,19 @@ import (
 // 放大不会写回 image_tasks / file system —— 所有放大字节都只存在于当前进程的
 // LRU 里,服务重启即销毁,保证磁盘占用为 0。
 var imageUpscaleCache = image.NewUpscaleCache(0, 0)
+
+// relayImageClient is a shared client for relay image fetching with redirect blocking.
+var relayImageClient = &http.Client{
+	Timeout: 30 * time.Second,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+	Transport: &http.Transport{
+		MaxIdleConns:        100,
+		IdleConnTimeout:     90 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+	},
+}
 
 // ImageAccountResolver 按账号 ID 解出构造 chatgpt client 所需的敏感字段。
 // 由 main.go 注入。接口里不直接依赖 account 包,保持本层解耦。
@@ -132,8 +149,28 @@ func (h *ImagesHandler) ImageProxy(c *gin.Context) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
+	relayURLs := t.DecodeResultURLs()
+	relayURL := ""
+	if idx < len(relayURLs) {
+		relayURL = strings.TrimSpace(relayURLs[idx])
+	}
+	if strings.HasPrefix(strings.ToLower(relayURL), "http") {
+		ctx2, cancel := context.WithTimeout(c.Request.Context(), h.upstreamTimeout())
+		body, ct, err := fetchDirectURL(ctx2, relayURL, 16<<20)
+		cancel()
+		if err == nil {
+			writeProxyImageResponse(c, taskID, idx, t.Upscale, body, ct)
+			return
+		}
+		logger.L().Warn("image proxy relay fetch failed",
+			zap.Error(err), zap.String("task_id", taskID))
+	}
 	fids := t.DecodeFileIDs()
 	if idx >= len(fids) {
+		if relayURL != "" {
+			c.AbortWithStatus(http.StatusBadGateway)
+			return
+		}
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
@@ -176,9 +213,22 @@ func (h *ImagesHandler) ImageProxy(c *gin.Context) {
 		return
 	}
 
-	// 按需放大:若 task 上打了 upscale 标记,先走进程内 LRU,命中则直接返回。
-	// 未命中再拉原图,放大成 PNG 后写入缓存。
-	scale := image.ValidateUpscale(t.Upscale)
+	body, ct, err := cli.FetchImage(ctx, signedURL, 16*1024*1024)
+	if err != nil {
+		logger.L().Warn("image proxy fetch",
+			zap.Error(err), zap.String("task_id", taskID))
+		c.AbortWithStatus(http.StatusBadGateway)
+		return
+	}
+	writeProxyImageResponse(c, taskID, idx, t.Upscale, body, ct)
+}
+
+func writeProxyImageResponse(c *gin.Context, taskID string, idx int, upscale string, body []byte, ct string) {
+	if ct == "" {
+		ct = "image/png"
+	}
+
+	scale := image.ValidateUpscale(upscale)
 	cacheKey := ""
 	if scale != "" {
 		cacheKey = fmt.Sprintf("%s|%d|%s", taskID, idx, scale)
@@ -188,17 +238,6 @@ func (h *ImagesHandler) ImageProxy(c *gin.Context) {
 			c.Data(http.StatusOK, ctCache, data)
 			return
 		}
-	}
-
-	body, ct, err := cli.FetchImage(ctx, signedURL, 16*1024*1024)
-	if err != nil {
-		logger.L().Warn("image proxy fetch",
-			zap.Error(err), zap.String("task_id", taskID))
-		c.AbortWithStatus(http.StatusBadGateway)
-		return
-	}
-	if ct == "" {
-		ct = "image/png"
 	}
 
 	if scale != "" {
@@ -234,4 +273,91 @@ func (h *ImagesHandler) ImageProxy(c *gin.Context) {
 
 	c.Header("Cache-Control", "private, max-age=1800")
 	c.Data(http.StatusOK, ct, body)
+}
+
+func fetchDirectURL(ctx context.Context, src string, maxBytes int64) ([]byte, string, error) {
+	u, err := validateRelayImageURL(ctx, src)
+	if err != nil {
+		return nil, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Accept", "image/png,image/jpeg,image/webp,image/*;q=0.8")
+	resp, err := relayImageClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+		return nil, "", fmt.Errorf("relay image redirect blocked")
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		return nil, "", fmt.Errorf("relay image HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, "", fmt.Errorf("relay image exceeded %d bytes", maxBytes)
+	}
+	sniffed := http.DetectContentType(body)
+	if !isAllowedRelayImageContentType(sniffed) {
+		return nil, "", fmt.Errorf("relay image content rejected: %s", sniffed)
+	}
+	ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	if !isAllowedRelayImageContentType(ct) {
+		ct = sniffed
+	}
+	return body, ct, nil
+}
+
+func validateRelayImageURL(ctx context.Context, src string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(src))
+	if err != nil {
+		return nil, fmt.Errorf("invalid relay image url: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return nil, fmt.Errorf("relay image url scheme %q rejected", u.Scheme)
+	}
+	if u.Host == "" || u.User != nil {
+		return nil, fmt.Errorf("relay image host rejected")
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedRelayIP(ip) {
+			return nil, fmt.Errorf("relay image host %q rejected", host)
+		}
+		return u, nil
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("resolve relay image host: %w", err)
+	}
+	for _, a := range ips {
+		if isBlockedRelayIP(a.IP) {
+			return nil, fmt.Errorf("relay image host %q resolved to blocked address %s", host, a.IP)
+		}
+	}
+	return u, nil
+}
+
+func isBlockedRelayIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+}
+
+func isAllowedRelayImageContentType(ct string) bool {
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = strings.TrimSpace(ct[:i])
+	}
+	switch ct {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return true
+	default:
+		return false
+	}
 }

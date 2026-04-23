@@ -249,4 +249,3 @@ func (c *Client) StreamFChat(ctx context.Context, opt FChatOpts) (<-chan SSEEven
 	go parseSSE(res.Body, out, opt.SSETimeout)
 	return out, nil
 }
-

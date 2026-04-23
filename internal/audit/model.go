@@ -17,8 +17,8 @@ type Log struct {
 	ID         uint64       `db:"id" json:"id"`
 	ActorID    uint64       `db:"actor_id" json:"actor_id"`
 	ActorEmail string       `db:"actor_email" json:"actor_email"`
-	Action     string       `db:"action" json:"action"`       // 形如 "user.credit.adjust"
-	Method     string       `db:"method" json:"method"`       // HTTP method
+	Action     string       `db:"action" json:"action"` // 形如 "user.credit.adjust"
+	Method     string       `db:"method" json:"method"` // HTTP method
 	Path       string       `db:"path" json:"path"`
 	StatusCode int          `db:"status_code" json:"status_code"`
 	IP         string       `db:"ip" json:"ip"`
@@ -26,5 +26,5 @@ type Log struct {
 	Target     string       `db:"target" json:"target"`       // 业务对象 id/slug(可选)
 	Meta       []byte       `db:"meta" json:"meta,omitempty"` // JSON
 	CreatedAt  time.Time    `db:"created_at" json:"created_at"`
-	Finished   sql.NullTime `db:"-" json:"-"`                 // 预留,不落表
+	Finished   sql.NullTime `db:"-" json:"-"` // 预留,不落表
 }

@@ -19,13 +19,13 @@ import (
 )
 
 var (
-	ErrPackageUnavailable  = errors.New("recharge: package not available")
-	ErrChannelDisabled     = errors.New("recharge: pay channel disabled")
-	ErrOrderNotFound       = errors.New("recharge: order not found")
-	ErrOrderStateInvalid   = errors.New("recharge: order state invalid")
-	ErrRechargeDisabled    = errors.New("recharge: recharge is disabled by admin")
-	ErrAmountOutOfRange    = errors.New("recharge: amount out of allowed range")
-	ErrDailyLimitExceeded  = errors.New("recharge: daily limit exceeded")
+	ErrPackageUnavailable = errors.New("recharge: package not available")
+	ErrChannelDisabled    = errors.New("recharge: pay channel disabled")
+	ErrOrderNotFound      = errors.New("recharge: order not found")
+	ErrOrderStateInvalid  = errors.New("recharge: order state invalid")
+	ErrRechargeDisabled   = errors.New("recharge: recharge is disabled by admin")
+	ErrAmountOutOfRange   = errors.New("recharge: amount out of allowed range")
+	ErrDailyLimitExceeded = errors.New("recharge: daily limit exceeded")
 )
 
 // Service 协调下单、回调入账、查询。

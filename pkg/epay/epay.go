@@ -116,12 +116,12 @@ func (s *Signer) BuildPayURL(gatewayURL, outTradeNo, name string, priceCNYFen in
 
 // NotifyPayload 抽象一次回调的关键字段。
 type NotifyPayload struct {
-	OutTradeNo  string            // 商户订单号
-	TradeNo     string            // 易支付交易号
-	TradeStatus string            // "TRADE_SUCCESS" / 其它
+	OutTradeNo  string // 商户订单号
+	TradeNo     string // 易支付交易号
+	TradeStatus string // "TRADE_SUCCESS" / 其它
 	Name        string
-	Money       string // 元(字符串)
-	Type        string // alipay / wxpay / ...
+	Money       string            // 元(字符串)
+	Type        string            // alipay / wxpay / ...
 	Raw         map[string]string // 原始参数,便于落库排查
 }
 

@@ -63,6 +63,13 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Account, error) 
 	if in.Email == "" || in.AuthToken == "" {
 		return nil, errors.New("email 和 auth_token 不能为空")
 	}
+	isRelay := in.AccountType == AccountTypeRelay || IsRelayKey(in.AuthToken)
+	if isRelay {
+		in.AccountType = AccountTypeRelay
+		in.RefreshToken = ""
+		in.SessionToken = ""
+		in.TokenExpiresAt = time.Time{}
+	}
 	atEnc, err := s.cipher.EncryptString(in.AuthToken)
 	if err != nil {
 		return nil, err
@@ -104,7 +111,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Account, error) 
 		PlanType: in.PlanType, DailyImageQuota: in.DailyImageQuota,
 		Status: StatusHealthy, Notes: in.Notes,
 	}
-	if !in.TokenExpiresAt.IsZero() {
+	if isRelay {
+		a.TokenExpiresAt = sql.NullTime{}
+	} else if !in.TokenExpiresAt.IsZero() {
 		a.TokenExpiresAt = sql.NullTime{Time: in.TokenExpiresAt, Valid: true}
 	} else {
 		// 自动从 JWT 解析 exp
@@ -139,6 +148,13 @@ func (s *Service) Update(ctx context.Context, id uint64, in UpdateInput) (*Accou
 	if err != nil {
 		return nil, err
 	}
+	isRelay := a.AccountType == AccountTypeRelay || in.AccountType == AccountTypeRelay || IsRelayKey(in.AuthToken)
+	if isRelay {
+		in.AccountType = AccountTypeRelay
+		in.RefreshToken = ""
+		in.SessionToken = ""
+		in.TokenExpiresAt = time.Time{}
+	}
 	if in.Email != "" {
 		a.Email = in.Email
 	}
@@ -163,7 +179,12 @@ func (s *Service) Update(ctx context.Context, id uint64, in UpdateInput) (*Accou
 		}
 		a.SessionTokenEnc = sql.NullString{String: enc, Valid: true}
 	}
-	if !in.TokenExpiresAt.IsZero() {
+	if isRelay {
+		a.AccountType = AccountTypeRelay
+		a.RefreshTokenEnc = sql.NullString{}
+		a.SessionTokenEnc = sql.NullString{}
+		a.TokenExpiresAt = sql.NullTime{}
+	} else if !in.TokenExpiresAt.IsZero() {
 		a.TokenExpiresAt = sql.NullTime{Time: in.TokenExpiresAt, Valid: true}
 	} else if in.AuthToken != "" {
 		if exp := parseJWTExp(in.AuthToken); !exp.IsZero() {
@@ -182,7 +203,9 @@ func (s *Service) Update(ctx context.Context, id uint64, in UpdateInput) (*Accou
 	if in.ChatGPTAccountID != "" {
 		a.ChatGPTAccountID = in.ChatGPTAccountID
 	}
-	if in.AccountType != "" {
+	if isRelay {
+		a.AccountType = AccountTypeRelay
+	} else if in.AccountType != "" {
 		a.AccountType = in.AccountType
 	}
 	if in.PlanType != "" {

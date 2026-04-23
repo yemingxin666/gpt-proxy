@@ -42,24 +42,24 @@ type Package struct {
 // Order 对应 recharge_orders 表。
 // NotifyRaw / Remark 等非核心字段对用户 API 返回时会被剥掉。
 type Order struct {
-	ID          uint64     `db:"id" json:"id"`
-	OutTradeNo  string     `db:"out_trade_no" json:"out_trade_no"`
-	UserID      uint64     `db:"user_id" json:"user_id"`
-	PackageID   uint64     `db:"package_id" json:"package_id"`
-	PriceCNY    int        `db:"price_cny" json:"price_cny"`
-	Credits     int64      `db:"credits" json:"credits"`
-	Bonus       int64      `db:"bonus" json:"bonus"`
-	Channel     string     `db:"channel" json:"channel"`
-	PayMethod   string     `db:"pay_method" json:"pay_method"`
-	Status      string     `db:"status" json:"status"`
-	TradeNo     string     `db:"trade_no" json:"trade_no"`
-	PaidAt      *time.Time `db:"paid_at" json:"paid_at,omitempty"`
-	PayURL      string     `db:"pay_url" json:"pay_url,omitempty"`
-	ClientIP    string     `db:"client_ip" json:"-"`
-	NotifyRaw   *string    `db:"notify_raw" json:"-"`
-	Remark      string     `db:"remark" json:"remark,omitempty"`
-	CreatedAt   time.Time  `db:"created_at" json:"created_at"`
-	UpdatedAt   time.Time  `db:"updated_at" json:"updated_at"`
+	ID         uint64     `db:"id" json:"id"`
+	OutTradeNo string     `db:"out_trade_no" json:"out_trade_no"`
+	UserID     uint64     `db:"user_id" json:"user_id"`
+	PackageID  uint64     `db:"package_id" json:"package_id"`
+	PriceCNY   int        `db:"price_cny" json:"price_cny"`
+	Credits    int64      `db:"credits" json:"credits"`
+	Bonus      int64      `db:"bonus" json:"bonus"`
+	Channel    string     `db:"channel" json:"channel"`
+	PayMethod  string     `db:"pay_method" json:"pay_method"`
+	Status     string     `db:"status" json:"status"`
+	TradeNo    string     `db:"trade_no" json:"trade_no"`
+	PaidAt     *time.Time `db:"paid_at" json:"paid_at,omitempty"`
+	PayURL     string     `db:"pay_url" json:"pay_url,omitempty"`
+	ClientIP   string     `db:"client_ip" json:"-"`
+	NotifyRaw  *string    `db:"notify_raw" json:"-"`
+	Remark     string     `db:"remark" json:"remark,omitempty"`
+	CreatedAt  time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time  `db:"updated_at" json:"updated_at"`
 }
 
 // TotalCredits 返回订单最终应到账的积分(基础 + 赠送)。

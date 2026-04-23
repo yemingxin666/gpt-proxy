@@ -3,7 +3,7 @@ package image
 import (
 	"context"
 	"errors"
-	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -11,33 +11,30 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/432539/gpt2api/internal/scheduler"
-	"github.com/432539/gpt2api/internal/upstream/chatgpt"
+	"github.com/432539/gpt2api/internal/upstream/openaiimages"
 	"github.com/432539/gpt2api/pkg/logger"
 )
 
-// Runner 单次/多次生图的执行器。封装完整的 chatgpt.com 协议链路:
-//
-//	ChatRequirements → PrepareFConversation → StreamFConversation (SSE) →
-//	ParseImageSSE → (需要时) PollConversationForImages → ImageDownloadURL
-//
-// IMG2 已正式上线,不再做"灰度命中判定 / preview_only 换账号重试"这些节流操作,
-// 拿到任意 file-service / sediment 引用即算成功,以速度和效率优先。
+// Runner 单次/多次生图的执行器。封装账号调度 + OpenAI 兼容图片中转调用。
+type RunnerConfig struct {
+	BaseURL        string
+	RequestTimeout time.Duration
+}
+
 type Runner struct {
 	sched *scheduler.Scheduler
 	dao   *DAO
+	cfg   RunnerConfig
 }
 
 // NewRunner 构造 Runner。
-func NewRunner(sched *scheduler.Scheduler, dao *DAO) *Runner {
-	return &Runner{sched: sched, dao: dao}
+func NewRunner(sched *scheduler.Scheduler, dao *DAO, cfg RunnerConfig) *Runner {
+	return &Runner{sched: sched, dao: dao, cfg: cfg}
 }
 
 // ReferenceImage 是图生图/编辑的一张参考图输入。
-// 只需要提供原始字节 + 可选的文件名,Runner 会在运行时调用 chatgpt Client 上传。
-type ReferenceImage struct {
-	Data     []byte
-	FileName string // 可选,未填时按长度 + 嗅探扩展名生成
-}
+// 只需要提供原始字节 + 可选的文件名。
+type ReferenceImage = openaiimages.ReferenceImage
 
 // RunOptions 是单次生图的输入。
 type RunOptions struct {
@@ -45,22 +42,23 @@ type RunOptions struct {
 	UserID            uint64
 	KeyID             uint64
 	ModelID           uint64
-	UpstreamModel     string           // 默认 "auto"(由上游根据 system_hints 挑选图像模型)
+	UpstreamModel     string
 	Prompt            string
-	N                 int              // 期望返回的图片张数;够数 Poll 就立即返回(速度优先)
-	MaxAttempts       int              // 跨账号重试次数,仅用于无账号/限流等硬错误,默认 1
-	PerAttemptTimeout time.Duration    // 单次尝试总超时,默认 6min(覆盖 SSE + PollMaxWait + 缓冲)
-	PollMaxWait       time.Duration    // SSE 没直出时,轮询 conversation 的最长等待,默认 300s
-	References        []ReferenceImage // 图生图/编辑:参考图
+	N                 int
+	Size              string
+	MaxAttempts       int
+	PerAttemptTimeout time.Duration
+	PollMaxWait       time.Duration
+	References        []ReferenceImage
 }
 
 // RunResult 是单次生图的输出。
 type RunResult struct {
-	Status         string   // success / failed
+	Status         string // success / failed
 	ConversationID string
 	AccountID      uint64
-	FileIDs        []string // chatgpt.com 侧的原始 ref("sed:" 前缀表示 sediment)
-	SignedURLs     []string // 直接可访问的签名 URL(15 分钟有效)
+	FileIDs        []string
+	SignedURLs     []string
 	ContentTypes   []string
 	ErrorCode      string
 	ErrorMessage   string
@@ -83,10 +81,7 @@ func (r *Runner) Run(ctx context.Context, opt RunOptions) *RunResult {
 		opt.PollMaxWait = 300 * time.Second
 	}
 	if opt.UpstreamModel == "" {
-		// 对齐浏览器抓包 + 参考实现:图像走 f/conversation 时 model 字段和
-		// 普通 chat 一致用 "auto",通过 system_hints=["picture_v2"] 让上游知道
-		// 这是图像任务。硬写 "gpt-5-3" 在免费/新账号上会直接 404。
-		opt.UpstreamModel = "auto"
+		opt.UpstreamModel = "gpt-image-2"
 	}
 	if opt.N <= 0 {
 		opt.N = 1
@@ -153,7 +148,6 @@ func (r *Runner) Run(ctx context.Context, opt RunOptions) *RunResult {
 // runOnce 一次完整的尝试。返回 (ok, errorCode, err)。
 // result 会被就地更新(ConversationID / FileIDs / SignedURLs / AccountID 等)。
 func (r *Runner) runOnce(ctx context.Context, opt RunOptions, result *RunResult) (bool, string, error) {
-	// 1) 调度账号
 	lease, err := r.sched.Dispatch(ctx, "image")
 	if err != nil {
 		if errors.Is(err, scheduler.ErrNoAvailable) {
@@ -171,243 +165,65 @@ func (r *Runner) runOnce(ctx context.Context, opt RunOptions, result *RunResult)
 		_ = r.dao.SetAccount(ctx, opt.TaskID, lease.Account.ID)
 	}
 
-	// 2) 构造上游 client
-	cli, err := chatgpt.New(chatgpt.Options{
-		AuthToken: lease.AuthToken,
-		DeviceID:  lease.DeviceID,
-		SessionID: lease.SessionID,
-		ProxyURL:  lease.ProxyURL,
-		Cookies:   "", // 目前不从 oai_account_cookies 加载,后续 M3+ 再做
+	timeout := r.cfg.RequestTimeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	cli := openaiimages.New(openaiimages.Options{
+		BaseURL:  r.cfg.BaseURL,
+		APIKey:   lease.AuthToken,
+		ProxyURL: lease.ProxyURL,
+		Timeout:  timeout,
 	})
-	if err != nil {
-		return false, ErrUnknown, fmt.Errorf("chatgpt client: %w", err)
+
+	model := opt.UpstreamModel
+	if model == "" {
+		model = "gpt-image-2"
+	}
+	size := opt.Size
+	if size == "" {
+		size = "1024x1024"
+	}
+	n := opt.N
+	if n <= 0 {
+		n = 1
 	}
 
-	// 3) ChatRequirements + POW(新两步 sentinel 流程,solver 未配置时内部自动
-	// 回退到单步接口)
-	cr, err := cli.ChatRequirementsV2(ctx)
-	if err != nil {
-		return false, r.classifyUpstream(err), err
+	var upstream *openaiimages.ImageResponse
+	if len(opt.References) == 0 {
+		upstream, err = cli.Generate(ctx, model, opt.Prompt, n, size)
+	} else {
+		upstream, err = cli.Edit(ctx, model, opt.Prompt, n, size, opt.References)
 	}
-	var proofToken string
-	if cr.Proofofwork.Required {
-		proofCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		ch := make(chan string, 1)
-		go func() { ch <- cr.SolveProof(chatgpt.DefaultUserAgent) }()
-		select {
-		case <-proofCtx.Done():
-			cancel()
-			r.sched.MarkWarned(context.Background(), lease.Account.ID)
-			return false, ErrPOWTimeout, proofCtx.Err()
-		case proofToken = <-ch:
-			cancel()
-		}
-		if proofToken == "" {
-			r.sched.MarkWarned(context.Background(), lease.Account.ID)
-			return false, ErrPOWFailed, errors.New("pow solver returned empty")
-		}
-	}
-	// Turnstile 是"建议性"信号:即使服务端声明 required,只要 chat_token + proof_token
-	// 齐全,绝大多数账号的 f/conversation 仍然会正常下发图片结果。与 chat 流程(gateway/chat.go)
-	// 保持一致——只打 warn,不阻断;真正拿不到 IMG2 终稿时由后续 poll 逻辑判定为失败。
-	if cr.Turnstile.Required {
-		logger.L().Warn("image turnstile required, continue anyway",
-			zap.Uint64("account_id", lease.Account.ID))
-	}
-
-	// 4) 不再调用 /backend-api/conversation/init:
-	// 浏览器实测路径是 prepare → chat-requirements → f/conversation 三步,init 是
-	// 过时/冗余调用,在免费账号上还会返回 404 让整条链路 fail。system_hints=picture_v2
-	// 会通过 f/conversation 的 payload 字段传达。
-
-	// 4.5) 图生图:上传参考图。任何一张失败都直接整体 fail(上游后续会对不上 attachment)。
-	var refs []*chatgpt.UploadedFile
-	if len(opt.References) > 0 {
-		for idx, r0 := range opt.References {
-			upCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-			up, err := cli.UploadFile(upCtx, r0.Data, r0.FileName)
-			cancel()
-			if err != nil {
-				logger.L().Warn("image runner upload reference failed",
-					zap.Int("idx", idx), zap.Error(err))
-				if ue, ok := err.(*chatgpt.UpstreamError); ok && ue.IsRateLimited() {
-					r.sched.MarkRateLimited(context.Background(), lease.Account.ID)
-					return false, ErrRateLimited, err
-				}
-				return false, ErrUpstream, fmt.Errorf("upload reference %d: %w", idx, err)
-			}
-			refs = append(refs, up)
-		}
-		logger.L().Info("image runner references uploaded",
-			zap.String("task_id", opt.TaskID), zap.Int("count", len(refs)))
-	}
-
-	// 注意:新会话不要本地生成 conversation_id,上游会 404。
-	// 真正的 conv_id 由 SSE 的 resume_conversation_token / sseResult.ConversationID 返回。
-	var convID string
-	parentID := uuid.NewString()
-	messageID := uuid.NewString()
-
-	// 统一把 model 强制为 "auto":对齐参考实现(只通过 system_hints=["picture_v2"]
-	// 区分图像任务)。
-	// 注意:免费账号(persona=chatgpt-freeaccount)也可以生成图片,只要 daily_image_quota > 0。
-	// 不再按 persona 拒绝请求;persona 仅做日志记录。
-	upstreamModel := "auto"
-	if opt.UpstreamModel != "" && opt.UpstreamModel != "auto" {
-		if cr.IsFreeAccount() {
-			logger.L().Info("image: free account, force upstream model to auto",
-				zap.Uint64("account_id", lease.Account.ID),
-				zap.String("requested_model", opt.UpstreamModel))
-		} else {
-			upstreamModel = opt.UpstreamModel
-		}
-	}
-
-	// 5) 单轮 picture_v2:SSE 里直接给图就走 SSE 结果,没给就短轮询补一下。
-	// IMG2 已正式上线,不再区分"终稿 / 预览",拿到就用,追求速度。
-	convOpt := chatgpt.ImageConvOpts{
-		Prompt:        opt.Prompt,
-		UpstreamModel: upstreamModel,
-		ConvID:        convID,
-		ParentMsgID:   parentID,
-		MessageID:     messageID,
-		ChatToken:     cr.Token,
-		ProofToken:    proofToken,
-		References:    refs,
-	}
-
-	// Prepare(conduit_token;拿不到也能降级继续)
-	if ct, err := cli.PrepareFConversation(ctx, convOpt); err == nil {
-		convOpt.ConduitToken = ct
-	} else if ue, ok := err.(*chatgpt.UpstreamError); ok && ue.IsRateLimited() {
-		r.sched.MarkRateLimited(context.Background(), lease.Account.ID)
-		return false, ErrRateLimited, err
-	}
-
-	// f/conversation SSE
-	stream, err := cli.StreamFConversation(ctx, convOpt)
 	if err != nil {
 		code := r.classifyUpstream(err)
 		if code == ErrRateLimited {
 			r.sched.MarkRateLimited(context.Background(), lease.Account.ID)
 		}
+		logger.L().Warn("image runner relay error",
+			zap.String("task_id", opt.TaskID),
+			zap.Uint64("account_id", lease.Account.ID),
+			zap.Error(err))
 		return false, code, err
 	}
-	sseResult := chatgpt.ParseImageSSE(stream)
-	if sseResult.ConversationID != "" {
-		convID = sseResult.ConversationID
-		result.ConversationID = convID
+	if upstream == nil || len(upstream.URLs) == 0 {
+		return false, ErrInvalidResponse, errors.New("relay returned no images")
 	}
 
-	logger.L().Info("image runner SSE parsed",
+	result.ConversationID = upstream.RequestID
+	result.FileIDs = nil
+	result.SignedURLs = upstream.URLs
+	result.ContentTypes = make([]string, len(upstream.URLs))
+	for i := range result.ContentTypes {
+		result.ContentTypes[i] = "image/png"
+	}
+
+	logger.L().Info("image runner relay success",
 		zap.String("task_id", opt.TaskID),
 		zap.Uint64("account_id", lease.Account.ID),
-		zap.String("conv_id", convID),
-		zap.String("finish_type", sseResult.FinishType),
-		zap.String("image_gen_task_id", sseResult.ImageGenTaskID),
-		zap.Int("sse_fids", len(sseResult.FileIDs)),
-		zap.Strings("sse_fids_list", sseResult.FileIDs),
-		zap.Int("sse_sids", len(sseResult.SedimentIDs)),
-		zap.Strings("sse_sids_list", sseResult.SedimentIDs),
+		zap.String("request_id", upstream.RequestID),
+		zap.Int("signed_count", len(upstream.URLs)),
 	)
-
-	// 聚合 SSE 阶段的所有引用:file-service 优先,sediment 补位
-	var fileRefs []string
-	fileRefs = append(fileRefs, sseResult.FileIDs...)
-	for _, s := range sseResult.SedimentIDs {
-		fileRefs = append(fileRefs, "sed:"+s)
-	}
-
-	// SSE 已经把期望数量的图带回来了 → 直接下载,跳过 Poll,省时间
-	if len(fileRefs) >= opt.N {
-		logger.L().Info("image runner enough refs from SSE, skip polling",
-			zap.String("task_id", opt.TaskID),
-			zap.Uint64("account_id", lease.Account.ID),
-			zap.String("conv_id", convID),
-			zap.Int("refs", len(fileRefs)),
-			zap.Strings("refs_list", fileRefs),
-		)
-	} else {
-		// SSE 没给够(常见于 IMG2 只走 tool 消息场景)→ 短轮询补齐。
-		// 单轮新会话,不需要 baseline:conversation 里出现的每条 image_gen tool 消息
-		// 都是本次请求的产物。
-		pollOpt := chatgpt.PollOpts{
-			ExpectedN: opt.N,
-			MaxWait:   opt.PollMaxWait,
-		}
-		status, fids, sids := cli.PollConversationForImages(ctx, convID, pollOpt)
-		logger.L().Info("image runner poll done",
-			zap.String("task_id", opt.TaskID),
-			zap.Uint64("account_id", lease.Account.ID),
-			zap.String("conv_id", convID),
-			zap.String("poll_status", string(status)),
-			zap.Int("poll_fids", len(fids)),
-			zap.Strings("poll_fids_list", fids),
-			zap.Int("poll_sids", len(sids)),
-			zap.Strings("poll_sids_list", sids),
-		)
-		switch status {
-		case chatgpt.PollStatusSuccess:
-			// 去重合并:SSE 捕获的 sediment 可能在 mapping 里再被 Poll 扫一次
-			seen := make(map[string]struct{}, len(fileRefs))
-			for _, r := range fileRefs {
-				seen[r] = struct{}{}
-			}
-			for _, f := range fids {
-				if _, ok := seen[f]; ok {
-					continue
-				}
-				seen[f] = struct{}{}
-				fileRefs = append(fileRefs, f)
-			}
-			for _, s := range sids {
-				key := "sed:" + s
-				if _, ok := seen[key]; ok {
-					continue
-				}
-				seen[key] = struct{}{}
-				fileRefs = append(fileRefs, key)
-			}
-		case chatgpt.PollStatusTimeout:
-			return false, ErrPollTimeout, errors.New("poll timeout without any image")
-		default:
-			return false, ErrUpstream, errors.New("poll error")
-		}
-	}
-
-	if len(fileRefs) == 0 {
-		return false, ErrUpstream, errors.New("no image ref produced")
-	}
-
-	// 6) 对每个 ref 取签名 URL
-	var signedURLs []string
-	var contentTypes []string
-	for _, ref := range fileRefs {
-		url, err := cli.ImageDownloadURL(ctx, convID, ref)
-		if err != nil {
-			logger.L().Warn("image runner download url failed",
-				zap.String("ref", ref), zap.Error(err))
-			continue
-		}
-		signedURLs = append(signedURLs, url)
-		contentTypes = append(contentTypes, "image/png")
-	}
-	if len(signedURLs) == 0 {
-		return false, ErrDownload, errors.New("all download urls failed")
-	}
-
-	logger.L().Info("image runner result summary",
-		zap.String("task_id", opt.TaskID),
-		zap.Uint64("account_id", lease.Account.ID),
-		zap.String("conv_id", convID),
-		zap.Int("refs", len(fileRefs)),
-		zap.Strings("refs_list", fileRefs),
-		zap.Int("signed_count", len(signedURLs)),
-	)
-
-	result.FileIDs = fileRefs
-	result.SignedURLs = signedURLs
-	result.ContentTypes = contentTypes
 	return true, "", nil
 }
 
@@ -416,7 +232,7 @@ func (r *Runner) classifyUpstream(err error) string {
 	if err == nil {
 		return ""
 	}
-	var ue *chatgpt.UpstreamError
+	var ue *openaiimages.UpstreamError
 	if errors.As(err, &ue) {
 		if ue.IsRateLimited() {
 			return ErrRateLimited
@@ -426,7 +242,8 @@ func (r *Runner) classifyUpstream(err error) string {
 		}
 		return ErrUpstream
 	}
-	if strings.Contains(err.Error(), "deadline exceeded") {
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		return ErrPollTimeout
 	}
 	return ErrUpstream

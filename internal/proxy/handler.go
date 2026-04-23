@@ -129,12 +129,12 @@ func (h *Handler) Import(c *gin.Context) {
 		}
 	}
 	resp.OK(c, gin.H{
-		"items":    results,
-		"created":  created,
-		"updated":  updated,
-		"skipped":  skipped,
-		"invalid":  invalid,
-		"total":    len(results),
+		"items":   results,
+		"created": created,
+		"updated": updated,
+		"skipped": skipped,
+		"invalid": invalid,
+		"total":   len(results),
 	})
 }
 
@@ -154,11 +154,16 @@ func (h *Handler) Probe(c *gin.Context) {
 	// 读回最新的 proxy 以返回更新后的 health_score
 	p, _ := h.svc.Get(c.Request.Context(), id)
 	resp.OK(c, gin.H{
-		"ok":           res.OK,
-		"latency_ms":   res.LatencyMs,
-		"error":        res.Error,
-		"tried_at":     res.TriedAt,
-		"health_score": func() int { if p != nil { return p.HealthScore }; return 0 }(),
+		"ok":         res.OK,
+		"latency_ms": res.LatencyMs,
+		"error":      res.Error,
+		"tried_at":   res.TriedAt,
+		"health_score": func() int {
+			if p != nil {
+				return p.HealthScore
+			}
+			return 0
+		}(),
 	})
 }
 
@@ -183,10 +188,10 @@ func (h *Handler) ProbeAll(c *gin.Context) {
 		}
 	}
 	resp.OK(c, gin.H{
-		"total":   len(results),
-		"ok":      ok,
-		"bad":     bad,
-		"items":   results,
+		"total": len(results),
+		"ok":    ok,
+		"bad":   bad,
+		"items": results,
 	})
 }
 

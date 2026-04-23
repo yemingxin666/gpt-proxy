@@ -25,8 +25,8 @@ import (
 
 // Options 可选参数。
 type Options struct {
-	Buffer       int
-	Batch        int
+	Buffer        int
+	Batch         int
 	FlushInterval time.Duration
 }
 

@@ -47,11 +47,11 @@ scheduler:
   cooldown_429_sec: 600           # 连续 429 冷却
   warned_pause_hours: 24
 
-# 上游 chatgpt.com
+# 上游 OpenAI 兼容 Image Relay（例如自建 GPT-Image-2 中转站）
 upstream:
-  base_url: "https://chatgpt.com"
+  base_url: "https://your-relay-station.com"
   request_timeout_sec: 60
-  sse_read_timeout_sec: 300
+  sse_read_timeout_sec: 300   # relay 图片链路不使用 SSE，字段保留兼容
 
 # 支付(易支付)
 epay:

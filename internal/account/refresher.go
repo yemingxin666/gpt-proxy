@@ -211,6 +211,15 @@ func (r *Refresher) RefreshAuto(ctx context.Context, a *Account) (*RefreshResult
 	if a == nil {
 		return nil, errors.New("account is nil")
 	}
+	if a.AccountType == AccountTypeRelay {
+		return &RefreshResult{
+			AccountID: a.ID,
+			Email:     a.Email,
+			OK:        false,
+			Source:    "relay_skip",
+			Error:     "relay account: token refresh skipped",
+		}, nil
+	}
 	res := &RefreshResult{AccountID: a.ID, Email: a.Email}
 
 	// 标记:RT 换出的 AT 是否被 web 后端以 401 拒绝(iOS scope vs web scope 不匹配)
@@ -524,7 +533,9 @@ func friendlyRefreshErr(err error) string {
 }
 
 // stripHTTPPrefix 去掉 Go net/http 错误里形如
-//   Post "https://auth.openai.com/oauth/token": dial tcp: ...
+//
+//	Post "https://auth.openai.com/oauth/token": dial tcp: ...
+//
 // 的 URL 前缀,只保留后面真正的原因,避免把敏感/冗长的 URL 暴露给前端。
 func stripHTTPPrefix(s string) string {
 	// 典型前缀: Get/Post/Put "https://...": rest

@@ -12,8 +12,8 @@ import (
 type Registry struct {
 	dao *DAO
 
-	mu      sync.RWMutex
-	bySlug  map[string]*Model
+	mu       sync.RWMutex
+	bySlug   map[string]*Model
 	loadedAt time.Time
 	ttl      time.Duration
 

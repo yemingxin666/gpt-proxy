@@ -133,7 +133,7 @@ type ImportDefaults struct {
 // ImportLineResult 单行结果。Status ∈ "created" | "updated" | "skipped" | "invalid"。
 type ImportLineResult struct {
 	Line   int    `json:"line"`
-	Raw    string `json:"raw"`              // 原始输入(密码会被 *** 掉)
+	Raw    string `json:"raw"` // 原始输入(密码会被 *** 掉)
 	Status string `json:"status"`
 	ID     uint64 `json:"id,omitempty"`
 	Error  string `json:"error,omitempty"`
